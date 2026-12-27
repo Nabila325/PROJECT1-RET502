@@ -1,179 +1,548 @@
 # gate_runner_sim
 
-Simulasi navigasi otonom robot *differential drive* berbasis **kamera atas (overhead computer vision)** pada **ROS 2 Jazzy** dan **Gazebo Harmonic**. Robot melewati 10 gerbang pasangan bola hijau–merah secara berurutan, mengunjungi zona biru dan zona hijau, lalu berhenti di kotak finish dengan indikator LED yang berubah sesuai status misi.
+**gate_runner_sim** adalah proyek simulasi navigasi robot *differential drive* menggunakan sistem **computer vision dari kamera overhead**. Sistem dikembangkan pada **ROS 2 Jazzy** dan **Gazebo Harmonic**.
 
-> Proyek Middle Semester Exam — Mata Kuliah **Arsitektur Sistem Robot Cerdas (RET502)**
-> Program Studi D4 Teknologi Rekayasa Robotika, Jurusan Teknik Elektro, Politeknik Negeri Batam.
+Dalam simulasi ini, robot harus mengikuti rangkaian lintasan yang terdiri dari **10 gerbang**, masing-masing dibentuk oleh pasangan bola hijau dan merah. Setelah melewati seluruh gerbang, robot diarahkan untuk mengunjungi zona biru dan zona hijau sebelum mencapai area **finish**. Status perjalanan robot ditampilkan melalui indikator LED di dalam simulasi.
 
-## Anggota Kelompok
+> **Middle Semester Exam — Arsitektur Sistem Robot Cerdas (RET502)**  
+> Program Studi D4 Teknologi Rekayasa Robotika  
+> Jurusan Teknik Elektro, Politeknik Negeri Batam
+
+---
+
+## 👥 Tim Pengembang
 
 | No. | Nama |
-|-----|------|
+|:---:|------|
 | 1 | Yasin Aprian |
 | 2 | Nabila Maharani Syawitri |
 | 3 | Raja Muhammad Aidilsyah |
 
-## Fitur Utama
+---
 
-- **Estimasi pose robot** dari kamera atas: segmentasi HSV plat kuning + PCA untuk yaw (`kuning_pose`), atau marker ArUco ID 0 (`aruco_pose`).
-- **Deteksi 10 gerbang** (bola hijau kiri, bola merah kanan) dan pengurutan melingkar dari titik start (`gate_detector`).
-- **Deteksi zona biru, hijau, dan finish** serta kontrol LED robot di Gazebo (`zona_led`).
-- **Kontroler proporsional 20 Hz** dengan titik masuk/keluar gerbang (`gate_controller`).
-- **Peluncuran bertahap** (`TimerAction`) untuk menghindari *race condition* saat inisialisasi.
+## 🎯 Gambaran Sistem
 
-## Arsitektur Singkat
+Sistem dibagi menjadi beberapa komponen ROS 2 yang memiliki tugas masing-masing:
 
+- **`kuning_pose`**  
+  Mengestimasi posisi dan orientasi robot menggunakan plat berwarna kuning. Orientasi robot diperoleh melalui metode PCA.
+
+- **`aruco_pose`**  
+  Alternatif estimasi pose dengan mendeteksi marker ArUco ID `0`.
+
+- **`gate_detector`**  
+  Mengidentifikasi pasangan bola hijau–merah sebagai gerbang dan menentukan urutan waypoint berdasarkan posisi gerbang terhadap titik awal.
+
+- **`zona_led`**  
+  Mengelola deteksi zona biru, zona hijau, serta area finish. Node ini juga memberikan informasi status LED robot.
+
+- **`gate_controller`**  
+  Mengatur pergerakan robot berdasarkan pose dan waypoint. Kontrol dilakukan secara proporsional dengan frekuensi sekitar 20 Hz.
+
+- **Launch system**  
+  Menjalankan komponen simulasi secara bertahap menggunakan `TimerAction` sehingga proses startup antarnode tidak saling bertabrakan.
+
+---
+
+## 🧩 Alur Komunikasi
+
+Secara umum, data berjalan dengan alur berikut:
+
+```text
+                 Gazebo Harmonic
+                       │
+                       │ ros_gz_bridge
+                       ▼
+          ┌──────────────────────────┐
+          │ Kamera Overhead           │
+          │ /kamera_atas/image_raw   │
+          │ /kamera_atas/camera_info │
+          └────────────┬─────────────┘
+                       │
+          ┌────────────┼─────────────┐
+          ▼            ▼             ▼
+   kuning_pose    gate_detector   zona_led
+          │            │             │
+          │            ▼             │
+          │     /gate_waypoints      │
+          │                          │
+          └────────────┬─────────────┘
+                       ▼
+                gate_controller
+                       │
+             ┌─────────┼──────────┐
+             ▼         ▼          ▼
+          /cmd_vel   /jejak   /zona_tercapai
 ```
-Gazebo Harmonic ──ros_gz_bridge──► /kamera_atas/image_raw, /camera_info, /clock
-                                        │
-      ┌─────────────────────────────────┼───────────────────────────┐
-      ▼                                 ▼                           ▼
- kuning_pose / aruco_pose          gate_detector                 zona_led
-   └► /robot_pose, TF               └► /gate_waypoints            └► /zona_waypoints, /led_warna
-                         ╲                │                       ╱
-                          ╲               ▼                      ╱
-                           └────────► gate_controller ◄─────────┘
-                                       └► /cmd_vel, /jejak, /zona_tercapai
-                                       (service: /mulai, /berhenti)
-```
 
-## Struktur Repositori
+Pose robot dapat berasal dari `kuning_pose` maupun `aruco_pose`, tergantung mode penanda yang dipilih saat menjalankan simulasi.
 
-```
+---
+
+# 📁 Struktur Proyek
+
+Struktur utama repository:
+
+```text
 .
 ├── README.md
 ├── LICENSE
 ├── .gitignore
 ├── docs/
 │   └── SUBMISSION_CHECKLIST.md
-└── gate_runner_sim/               # paket ROS 2 (ament_python)
-    ├── package.xml · setup.py · setup.cfg
-    ├── resource/                  # marker ament index
-    ├── config/                    # (kosong; disiapkan untuk berkas *.yaml)
-    ├── gate_runner_sim/           # node Python
-    │   ├── aruco_pose.py · kuning_pose.py
-    │   ├── gate_detector.py · zona_led.py · gate_controller.py
-    ├── launch/                    # lapangan.launch.py · semua.launch.py
-    ├── models/robot_gerbang/      # model.sdf · model_kuning.sdf · tekstur ArUco
-    ├── worlds/                    # lapangan.sdf (aktif) + varian cadangan
-    ├── rviz/lapangan.rviz
-    ├── tools/                     # buat_world.py · buat_marker.py · uji_aruco.py
-    └── test/                      # ament_copyright · flake8 · pep257
+│
+└── gate_runner_sim/
+    ├── package.xml
+    ├── setup.py
+    ├── setup.cfg
+    │
+    ├── resource/
+    │
+    ├── config/
+    │
+    ├── gate_runner_sim/
+    │   ├── aruco_pose.py
+    │   ├── kuning_pose.py
+    │   ├── gate_detector.py
+    │   ├── zona_led.py
+    │   └── gate_controller.py
+    │
+    ├── launch/
+    │   ├── lapangan.launch.py
+    │   └── semua.launch.py
+    │
+    ├── models/
+    │   └── robot_gerbang/
+    │       ├── model.sdf
+    │       ├── model_kuning.sdf
+    │       └── tekstur ArUco
+    │
+    ├── worlds/
+    │   ├── lapangan.sdf
+    │   └── world cadangan lainnya
+    │
+    ├── rviz/
+    │   └── lapangan.rviz
+    │
+    ├── tools/
+    │   ├── buat_world.py
+    │   ├── buat_marker.py
+    │   └── uji_aruco.py
+    │
+    └── test/
+        ├── ament_copyright
+        ├── flake8
+        └── pep257
 ```
 
-## Prasyarat
+---
+
+# ⚙️ Kebutuhan Sistem
+
+Proyek ini ditujukan untuk lingkungan berikut:
 
 - Ubuntu 24.04 LTS
 - ROS 2 Jazzy Jalisco
-- Gazebo Harmonic beserta `ros_gz_sim` dan `ros_gz_bridge`
-- Paket: `cv_bridge`, `python3-opencv`, `python3-numpy`, `tf2_ros`, `rviz2`
+- Gazebo Harmonic
+- `ros_gz_sim`
+- `ros_gz_bridge`
+- OpenCV
+- NumPy
+- `cv_bridge`
+- `tf2_ros`
+- RViz2
+
+Paket utama dapat dipasang dengan:
 
 ```bash
 sudo apt update
-sudo apt install ros-jazzy-ros-gz ros-jazzy-cv-bridge ros-jazzy-tf2-ros \
-                 ros-jazzy-rviz2 python3-opencv python3-numpy
+
+sudo apt install \
+    ros-jazzy-ros-gz \
+    ros-jazzy-cv-bridge \
+    ros-jazzy-tf2-ros \
+    ros-jazzy-rviz2 \
+    python3-opencv \
+    python3-numpy
 ```
 
-## Instalasi
+---
+
+# 📦 Persiapan Workspace
+
+Buat workspace baru kemudian letakkan repository pada direktori `src`:
 
 ```bash
-mkdir -p ~/gerbang_ws_baru/src && cd ~/gerbang_ws_baru/src
-git clone <URL-REPOSITORI-ANDA> .        # paket berada di src/gate_runner_sim
+mkdir -p ~/gerbang_ws_baru/src
+cd ~/gerbang_ws_baru/src
+
+git clone <URL-REPOSITORI-ANDA> .
+```
+
+Kemudian kembali ke workspace dan lakukan build:
+
+```bash
 cd ~/gerbang_ws_baru
+
 source /opt/ros/jazzy/setup.bash
+
 colcon build --packages-select gate_runner_sim
+
 source install/setup.bash
 ```
 
-## Menjalankan Simulasi
-
-**Langkah 0 — bersihkan proses lama (sebelum setiap sesi):**
+Jika build berhasil, environment workspace harus di-*source* kembali setiap kali membuka terminal baru:
 
 ```bash
-pkill -f "ros2 launch"; pkill -f parameter_bridge; pkill -f rviz2; pkill -f "gz sim"; pkill -f ruby
-pkill -f "gate_controller|gate_detector|kuning_pose|zona_led"
-sleep 2
-pgrep -af "gate_|kuning|zona_led|gz|ruby|rviz|parameter_bridge"   # harus kosong
+source /opt/ros/jazzy/setup.bash
+source ~/gerbang_ws_baru/install/setup.bash
 ```
 
-**Terminal 1 — launch utama (world, robot, RViz2, seluruh node):**
+---
+
+# ▶️ Menjalankan Simulasi
+
+## 1. Membersihkan proses simulasi sebelumnya
+
+Sebelum memulai sesi baru, disarankan menghentikan proses Gazebo dan node ROS 2 yang masih berjalan:
 
 ```bash
-cd ~/gerbang_ws_baru && source install/setup.bash
+pkill -f "ros2 launch"
+pkill -f parameter_bridge
+pkill -f rviz2
+pkill -f "gz sim"
+pkill -f ruby
+pkill -f "gate_controller|gate_detector|kuning_pose|zona_led"
+
+sleep 2
+```
+
+Untuk memastikan tidak ada proses lama:
+
+```bash
+pgrep -af "gate_|kuning|zona_led|gz|ruby|rviz|parameter_bridge"
+```
+
+Idealnya tidak ada proses lama yang tersisa.
+
+---
+
+## 2. Menjalankan launch utama
+
+Pada **Terminal 1**:
+
+```bash
+cd ~/gerbang_ws_baru
+source install/setup.bash
+
 ros2 launch gate_runner_sim semua.launch.py
 ```
 
-**Terminal 2 — GUI Gazebo (opsional, setelah Terminal 1 berjalan):**
+Launch ini menangani komponen utama simulasi, termasuk world, robot, bridge, node ROS 2, dan RViz2.
+
+---
+
+## 3. Membuka GUI Gazebo
+
+Jika GUI Gazebo belum dibuka melalui launch, gunakan **Terminal 2**:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 gz sim -g
 ```
 
-**Terminal 3 — memulai misi:**
+GUI ini bersifat opsional apabila simulasi sudah dijalankan dengan mode GUI.
+
+---
+
+## 4. Memulai misi robot
+
+Setelah seluruh node aktif, gunakan **Terminal 3**:
 
 ```bash
-source /opt/ros/jazzy/setup.bash && source ~/gerbang_ws_baru/install/setup.bash
+source /opt/ros/jazzy/setup.bash
+source ~/gerbang_ws_baru/install/setup.bash
+
 ros2 service call /mulai std_srvs/srv/Trigger
-# menghentikan robot: ros2 service call /berhenti std_srvs/srv/Trigger
 ```
 
-**Verifikasi node aktif:**
+Untuk menghentikan robot secara manual:
 
 ```bash
-ros2 node list      # tiap node harus muncul 1 kali
+ros2 service call /berhenti std_srvs/srv/Trigger
 ```
 
-### Argumen Launch
+---
 
-| Argumen | Default | Keterangan |
-|---------|---------|------------|
-| `gui` | `false` (`semua`) | `true` membuka GUI Gazebo bersama server |
-| `rviz` | `true` | Menjalankan RViz2 dengan konfigurasi `lapangan.rviz` |
-| `penanda` | `kuning` | `kuning` → plat kuning + PCA; `aruco` → marker ArUco ID 0 |
+# 🔧 Parameter Launch
 
-Contoh: `ros2 launch gate_runner_sim semua.launch.py penanda:=aruco gui:=true`
+Launch utama menyediakan beberapa pilihan konfigurasi:
 
-## Topik dan Service
+| Parameter | Nilai Awal | Fungsi |
+|---|---|---|
+| `gui` | `false` | Menentukan apakah GUI Gazebo ikut dijalankan |
+| `rviz` | `true` | Mengaktifkan RViz2 dengan konfigurasi yang tersedia |
+| `penanda` | `kuning` | Memilih metode estimasi pose robot |
 
-| Nama | Tipe | Arah / Pemilik |
-|------|------|----------------|
-| `/kamera_atas/image_raw`, `/kamera_atas/camera_info` | `sensor_msgs/Image`, `CameraInfo` | Gazebo → ROS 2 |
-| `/robot_pose` | `geometry_msgs/PoseStamped` | `kuning_pose` / `aruco_pose` |
-| `/gate_waypoints`, `/gate_markers` | `PoseArray`, `MarkerArray` | `gate_detector` |
-| `/zona_waypoints`, `/zona_markers`, `/robot_markers`, `/led_warna` | `PoseArray`, `MarkerArray`, `String` | `zona_led` |
-| `/cmd_vel`, `/jejak`, `/zona_tercapai` | `Twist`, `Path`, `String` | `gate_controller` |
-| `/mulai`, `/berhenti` | `std_srvs/Trigger` | `gate_controller` |
+Pilihan `penanda`:
 
-## Status LED per Fase Misi
+```text
+kuning
+```
 
-| Fase | Event `/zona_tercapai` | LED |
-|------|------------------------|-----|
-| Mulai & gerbang 1–10 | `mulai` | Semua padam |
-| Zona biru | `biru` → `biru_lewat` | Biru menyala, lalu padam |
-| Zona hijau | `hijau` → `hijau_lewat` | Hijau menyala, lalu padam |
-| Finish | `finish` | Merah menyala |
+Menggunakan plat kuning dan estimasi orientasi PCA.
 
-## Perkakas (`gate_runner_sim/tools/`)
+atau:
 
-| Skrip | Fungsi |
-|-------|--------|
-| `buat_world.py` | Membangkitkan berkas world `lapangan.sdf` |
-| `buat_marker.py` | Membuat tekstur marker ArUco (`aruco_id0.png`) |
-| `uji_aruco.py` | Menguji deteksi ArUco secara terpisah |
+```text
+aruco
+```
 
-## Berkas World
+Menggunakan marker ArUco dengan ID `0`.
 
-`worlds/lapangan.sdf` merupakan world aktif yang dipakai oleh launch file. Berkas `lapangan_backup.sdf`, `lapangan_dengan_robot.sdf`, `lapangan_lama.sdf`, dan `lapangan_pagar_lama.sdf` disimpan sebagai arsip versi sebelumnya.
+Contoh menjalankan simulasi menggunakan ArUco sekaligus membuka GUI Gazebo:
 
-## Pengujian Kualitas Kode
+```bash
+ros2 launch gate_runner_sim semua.launch.py \
+    penanda:=aruco \
+    gui:=true
+```
+
+---
+
+# 📡 Interface ROS 2
+
+Beberapa interface utama yang digunakan sistem:
+
+| Interface | Tipe | Keterangan |
+|---|---|---|
+| `/kamera_atas/image_raw` | `sensor_msgs/Image` | Citra dari kamera overhead |
+| `/kamera_atas/camera_info` | `sensor_msgs/CameraInfo` | Informasi intrinsik kamera |
+| `/robot_pose` | `geometry_msgs/PoseStamped` | Estimasi pose robot |
+| `/gate_waypoints` | `geometry_msgs/PoseArray` | Posisi waypoint gerbang |
+| `/gate_markers` | `visualization_msgs/MarkerArray` | Visualisasi gerbang |
+| `/zona_waypoints` | `geometry_msgs/PoseArray` | Waypoint zona |
+| `/zona_markers` | `visualization_msgs/MarkerArray` | Visualisasi zona |
+| `/robot_markers` | `visualization_msgs/MarkerArray` | Marker visual robot |
+| `/led_warna` | `std_msgs/String` | Status warna LED |
+| `/cmd_vel` | `geometry_msgs/Twist` | Perintah kecepatan robot |
+| `/jejak` | `nav_msgs/Path` | Rekaman lintasan robot |
+| `/zona_tercapai` | `std_msgs/String` | Informasi zona yang telah dicapai |
+| `/mulai` | `std_srvs/Trigger` | Service untuk memulai misi |
+| `/berhenti` | `std_srvs/Trigger` | Service untuk menghentikan misi |
+
+---
+
+# 🚦 Urutan Misi dan LED
+
+Robot menjalankan misi secara bertahap.
+
+| Tahapan | Event | Kondisi LED |
+|---|---|---|
+| Awal / Gerbang 1–10 | `mulai` | Semua LED mati |
+| Zona biru | `biru` | LED biru menyala |
+| Keluar zona biru | `biru_lewat` | LED kembali mati |
+| Zona hijau | `hijau` | LED hijau menyala |
+| Keluar zona hijau | `hijau_lewat` | LED kembali mati |
+| Finish | `finish` | LED merah menyala |
+
+Dengan demikian, indikator LED dapat digunakan untuk melihat status tahapan misi secara langsung dari simulasi.
+
+---
+
+# 🧭 Metode Estimasi Pose
+
+Terdapat dua metode yang dapat digunakan.
+
+### Mode plat kuning
+
+Node:
+
+```text
+kuning_pose
+```
+
+Metode ini melakukan segmentasi warna kuning pada citra kamera. Setelah area robot diperoleh, PCA digunakan untuk memperkirakan arah/orientasi robot.
+
+### Mode ArUco
+
+Node:
+
+```text
+aruco_pose
+```
+
+Metode ini menggunakan marker ArUco ID `0` yang terdapat pada robot untuk memperoleh posisi dan orientasi.
+
+Mode dapat dipilih ketika launch:
+
+```bash
+ros2 launch gate_runner_sim semua.launch.py penanda:=aruco
+```
+
+---
+
+# 🚪 Deteksi Gerbang
+
+`gate_detector` mencari pasangan objek:
+
+```text
+bola hijau + bola merah
+```
+
+Pasangan tersebut dianggap sebagai satu gerbang.
+
+Setelah seluruh gerbang terdeteksi, posisi gerbang diurutkan berdasarkan konfigurasi lintasan dari titik awal robot. Hasilnya dikirim melalui:
+
+```text
+/gate_waypoints
+```
+
+Waypoint tersebut kemudian digunakan oleh `gate_controller` untuk menentukan arah gerak robot.
+
+---
+
+# 🎮 Kontrol Robot
+
+Pengendalian robot dilakukan oleh:
+
+```text
+gate_controller
+```
+
+Kontroler bekerja pada sekitar **20 Hz** dan menggunakan pendekatan proporsional terhadap error posisi/orientasi robot terhadap waypoint.
+
+Selain menentukan pergerakan melewati gerbang, controller juga menangani:
+
+- waypoint masuk gerbang,
+- waypoint keluar gerbang,
+- perpindahan antar zona,
+- penghentian robot pada finish,
+- pencatatan jejak robot,
+- service `/mulai`,
+- service `/berhenti`.
+
+---
+
+# 🛠️ Tools
+
+Direktori:
+
+```text
+gate_runner_sim/tools/
+```
+
+berisi beberapa utilitas pendukung:
+
+| File | Kegunaan |
+|---|---|
+| `buat_world.py` | Membantu menghasilkan world simulasi |
+| `buat_marker.py` | Membuat gambar marker ArUco ID 0 |
+| `uji_aruco.py` | Pengujian deteksi marker ArUco secara terpisah |
+
+---
+
+# 🌍 World Gazebo
+
+World utama yang digunakan simulator adalah:
+
+```text
+worlds/lapangan.sdf
+```
+
+File tersebut menjadi world aktif yang dipanggil oleh launch system.
+
+Beberapa file world lainnya digunakan sebagai cadangan atau arsip pengembangan, seperti:
+
+```text
+lapangan_backup.sdf
+lapangan_dengan_robot.sdf
+lapangan_lama.sdf
+lapangan_pagar_lama.sdf
+```
+
+File-file tersebut tidak menjadi world utama ketika simulasi standar dijalankan.
+
+---
+
+# 🔍 Pemeriksaan Node
+
+Setelah launch berhasil, daftar node dapat diperiksa menggunakan:
+
+```bash
+ros2 node list
+```
+
+Node yang digunakan seharusnya tidak muncul secara ganda akibat proses simulasi sebelumnya yang masih berjalan.
+
+Untuk melihat komunikasi topic:
+
+```bash
+ros2 topic list
+```
+
+Sedangkan untuk memeriksa status waypoint atau pose dapat digunakan:
+
+```bash
+ros2 topic echo /robot_pose
+```
+
+---
+
+# 🧪 Pengujian Paket
+
+Pengujian bawaan ROS 2 dapat dijalankan dari workspace:
 
 ```bash
 cd ~/gerbang_ws_baru
+
 colcon test --packages-select gate_runner_sim
+```
+
+Kemudian tampilkan hasil pengujian:
+
+```bash
 colcon test-result --verbose
 ```
 
-## Lisensi
+Pengujian ini membantu memastikan struktur dan kualitas dasar paket tetap sesuai dengan standar ROS 2.
 
-Didistribusikan di bawah [MIT License](LICENSE).
+---
+
+# 📚 Catatan Pengembangan
+
+Urutan startup menggunakan `TimerAction` pada launch file untuk memberikan jeda antarkomponen. Pendekatan tersebut digunakan agar Gazebo, bridge, sensor, dan node pemrosesan vision memiliki waktu untuk aktif sebelum controller mulai bekerja.
+
+Hal ini penting karena sistem memiliki beberapa dependency antarnode, terutama pada proses:
+
+```text
+Gazebo
+   ↓
+ros_gz_bridge
+   ↓
+kamera
+   ↓
+vision
+   ↓
+waypoint
+   ↓
+controller
+   ↓
+robot
+```
+
+---
+
+# 📄 Lisensi
+
+Proyek ini didistribusikan menggunakan **MIT License**. Detail lisensi dapat dilihat pada file:
+
+```text
+LICENSE
+```
+
+---
+
+## 👨‍💻 Kontributor
+
+Proyek ini dikembangkan sebagai bagian dari **Middle Semester Exam (UTS)** pada mata kuliah **Arsitektur Sistem Robot Cerdas (RET502)**, Program Studi D4 Teknologi Rekayasa Robotika, Politeknik Negeri Batam.
