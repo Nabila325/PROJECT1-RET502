@@ -12,11 +12,11 @@ Dalam simulasi ini, robot harus mengikuti rangkaian lintasan yang terdiri dari *
 
 ## 👥 Tim Pengembang
 
-| No. | Nama |
-|:---:|------|
-| 1 | Yasin Aprian |
-| 2 | Nabila Maharani Syawitri |
-| 3 | Raja Muhammad Aidilsyah |
+| No. | NIM | Nama |
+|:---:|------|------|
+| 1 | 4222411014 | Yasin Aprian |
+| 2 | 4222411015 | Nabila Maharani Syawitri |
+| 3 | 4222411030 | Raja Muhammad Aidilsyah |
 
 ---
 
